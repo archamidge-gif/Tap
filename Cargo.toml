@@ -4,6 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-eframe = "0.31"
+eframe = { version = "0.31", features = ["android-native-activity"] }
 egui = "0.31"
-winit = "0.30"
+winit = { version = "0.30", features = ["android-native-activity"] }
