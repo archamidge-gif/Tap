@@ -86,6 +86,15 @@ jobs:
             unzip -o uploaded_project.zip -d .
           fi
 
+      - name: Install Linux GUI & Graphics System Headers (if GUI crates used)
+        if: matrix.id == 'linux-x64'
+        shell: bash
+        run: |
+          if grep -Eiq "(eframe|egui|winit|macroquad|glutin|pixels)" Cargo.toml src/*.rs 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libasound2-dev
+          fi
+
       - name: Install Rust Toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -257,12 +266,19 @@ jobs:
           elif 'cdylib' not in toml:
               toml = toml.replace('[lib]', '[lib]\ncrate-type = ["cdylib"]')
 
-          # Ensure android-activity dependency is present
-          if 'android-activity' not in toml:
+          # Ensure eframe uses android-native-activity if eframe is present
+          if re.search(r'^\s*eframe\s*=', toml, re.M) and 'android-native-activity' not in toml:
+              toml = re.sub(r'^\s*eframe\s*=\s*"([^"]+)"', r'eframe = { version = "\1", features = ["android-native-activity"] }', toml, flags=re.M)
+
+          # Ensure android-activity dependency is present (avoiding duplicate key if already declared)
+          if not re.search(r'^\s*android-activity\s*=', toml, re.M):
               if '[dependencies]' not in toml:
                   toml += '\n[dependencies]\n'
               toml += 'android-activity = { version = "0.6", features = ["native-activity"] }\n'
-              toml += 'log = "0.4"\nandroid_logger = "0.14"\n'
+          if not re.search(r'^\s*log\s*=', toml, re.M):
+              toml += 'log = "0.4"\n'
+          if not re.search(r'^\s*android_logger\s*=', toml, re.M):
+              toml += 'android_logger = "0.14"\n'
 
           with open('Cargo.toml', 'w', encoding='utf-8') as f:
               f.write(toml)
