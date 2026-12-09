@@ -260,25 +260,36 @@ jobs:
           with open('Cargo.toml', 'r', encoding='utf-8') as f:
               toml = f.read()
 
-          # Ensure [lib] crate-type = ["cdylib"] exists
-          if '[lib]' not in toml:
-              toml += f'\n[lib]\nname = "{bin_name}"\ncrate-type = ["cdylib"]\n'
-          elif 'cdylib' not in toml:
-              toml = toml.replace('[lib]', '[lib]\ncrate-type = ["cdylib"]')
-
           # Ensure eframe uses android-native-activity if eframe is present
           if re.search(r'^\s*eframe\s*=', toml, re.M) and 'android-native-activity' not in toml:
               toml = re.sub(r'^\s*eframe\s*=\s*"([^"]+)"', r'eframe = { version = "\1", features = ["android-native-activity"] }', toml, flags=re.M)
 
-          # Ensure android-activity dependency is present (avoiding duplicate key if already declared)
-          if not re.search(r'^\s*android-activity\s*=', toml, re.M):
-              if '[dependencies]' not in toml:
-                  toml += '\n[dependencies]\n'
-              toml += 'android-activity = { version = "0.6", features = ["native-activity"] }\n'
+          # Ensure [dependencies] section exists before adding Android deps
+          if not re.search(r'^\s*\[dependencies\]\s*$', toml, re.M):
+              toml = toml.rstrip() + '\n\n[dependencies]\n'
+
+          # Insert missing Android dependencies directly under [dependencies] (never under [lib])
+          deps_to_add = []
+          if not re.search(r'^\s*android[-_]activity\s*=', toml, re.M):
+              deps_to_add.append('android-activity = { version = "0.6", features = ["native-activity"] }')
           if not re.search(r'^\s*log\s*=', toml, re.M):
-              toml += 'log = "0.4"\n'
+              deps_to_add.append('log = "0.4"')
           if not re.search(r'^\s*android_logger\s*=', toml, re.M):
-              toml += 'android_logger = "0.14"\n'
+              deps_to_add.append('android_logger = "0.14"')
+          if deps_to_add:
+              toml = re.sub(
+                  r'(^\s*\[dependencies\]\s*$)',
+                  r'\1\n' + '\n'.join(deps_to_add),
+                  toml,
+                  count=1,
+                  flags=re.M
+              )
+
+          # Ensure [lib] crate-type = ["cdylib"] exists
+          if not re.search(r'^\s*\[lib\]\s*$', toml, re.M):
+              toml = toml.rstrip() + f'\n\n[lib]\nname = "{bin_name}"\ncrate-type = ["cdylib"]\n'
+          elif 'cdylib' not in toml:
+              toml = re.sub(r'(^\s*\[lib\]\s*$)', r'\1\ncrate-type = ["cdylib"]', toml, count=1, flags=re.M)
 
           with open('Cargo.toml', 'w', encoding='utf-8') as f:
               f.write(toml)
@@ -299,6 +310,9 @@ jobs:
               if os.path.exists('src/main.rs'):
                   with open('src/main.rs', 'r', encoding='utf-8') as f:
                       main_code = f.read()
+              # Expose fn main() as pub fn main() so user_app::main() is accessible
+              if not re.search(r'\bpub\s+(?:async\s+)?fn\s+main\s*\(', main_code):
+                  main_code = re.sub(r'\b(async\s+)?fn\s+main\s*\(', r'pub \1fn main(', main_code, count=1)
               wrapper = (
                   'use android_activity::AndroidApp;\n'
                   'use android_logger::Config;\n'
@@ -309,7 +323,7 @@ jobs:
                   'pub extern "C" fn android_main(app: AndroidApp) {\n'
                   '    android_logger::init_once(Config::default().with_max_level(LevelFilter::Info));\n'
                   '    log::info!("CargoForge Android NativeActivity started");\n'
-                  '    user_app::main();\n'
+                  '    let _ = user_app::main();\n'
                   '    let _ = app;\n'
                   '}\n'
               )
