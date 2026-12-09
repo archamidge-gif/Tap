@@ -327,7 +327,8 @@ jobs:
               toml = f.read()
 
           # Ensure eframe uses android-native-activity if eframe is present
-          if re.search(r'^\s*eframe\s*=', toml, re.M) and 'android-native-activity' not in toml:
+          has_eframe = re.search(r'^\s*eframe\s*=', toml, re.M) is not None
+          if has_eframe and 'android-native-activity' not in toml:
               toml = re.sub(r'^\s*eframe\s*=\s*"([^"]+)"', r'eframe = { version = "\1", features = ["android-native-activity"] }', toml, flags=re.M)
 
           # Ensure [dependencies] section exists before adding Android deps
@@ -342,6 +343,8 @@ jobs:
               deps_to_add.append('log = "0.4"')
           if not re.search(r'^\s*android_logger\s*=', toml, re.M):
               deps_to_add.append('android_logger = "0.14"')
+          if has_eframe and not re.search(r'^\s*winit\s*=', toml, re.M):
+              deps_to_add.append('winit = { version = "0.30", features = ["android-native-activity"] }')
           if deps_to_add:
               toml = re.sub(
                   r'(^\s*\[dependencies\]\s*$)',
@@ -364,6 +367,16 @@ jobs:
           os.makedirs('.cargo', exist_ok=True)
           with open('.cargo/config.toml', 'w', encoding='utf-8') as f:
               f.write('[target.\'cfg(target_os = "android")\']\nrustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]\n')
+
+          # Normalize legacy eframe::egui_winit::winit:: paths to winit:: for eframe 0.31 compatibility
+          for rs_path in ('src/lib.rs', 'src/main.rs'):
+              if os.path.exists(rs_path):
+                  with open(rs_path, 'r', encoding='utf-8') as f:
+                      rs_txt = f.read()
+                  if 'eframe::egui_winit::winit::' in rs_txt:
+                      rs_txt = rs_txt.replace('eframe::egui_winit::winit::', 'winit::')
+                      with open(rs_path, 'w', encoding='utf-8') as f:
+                          f.write(rs_txt)
 
           # Check if user already wrote src/lib.rs with android_main; otherwise adapt src/main.rs at crate root
           lib_code = ''
