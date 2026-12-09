@@ -1,0 +1,446 @@
+name: Build Rust Executable & Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_os:
+        description: 'Target OS (linux-x64, linux-arm64, android-apk, android-termux, windows-x64, macos-arm64, macos-x64, all-desktop)'
+        required: true
+        default: 'linux-x64'
+      bin_name:
+        description: 'Binary / Crate Name'
+        required: true
+        default: 'rust_app'
+      build_profile:
+        description: 'Build Profile (release or debug)'
+        required: false
+        default: 'release'
+      strip_symbols:
+        description: 'Strip Debug Symbols (strip or keep)'
+        required: false
+        default: 'strip'
+      android_pkg_id:
+        description: 'Android Package ID (for android-apk)'
+        required: false
+        default: 'com.erik.rustapp'
+      android_app_label:
+        description: 'Android App Display Name (for android-apk)'
+        required: false
+        default: 'Rust Mobile App'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  prepare-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.set-matrix.outputs.mode }}
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          TARGET="${{ github.event.inputs.target_os }}"
+          if [ "$TARGET" = "android-apk" ]; then
+            echo "mode=android-apk" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "android-termux" ]; then
+            echo "mode=android-termux" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "all-desktop" ]; then
+            echo "mode=desktop" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[{"id":"linux-x64","os":"ubuntu-latest","rust_target":"x86_64-unknown-linux-gnu","ext":"","use_cross":"false"},{"id":"windows-x64","os":"windows-latest","rust_target":"x86_64-pc-windows-msvc","ext":".exe","use_cross":"false"},{"id":"macos-arm64","os":"macos-latest","rust_target":"aarch64-apple-darwin","ext":"","use_cross":"false"}]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "linux-arm64" ]; then
+            echo "mode=desktop" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[{"id":"linux-arm64","os":"ubuntu-latest","rust_target":"aarch64-unknown-linux-gnu","ext":"","use_cross":"true"}]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "windows-x64" ]; then
+            echo "mode=desktop" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[{"id":"windows-x64","os":"windows-latest","rust_target":"x86_64-pc-windows-msvc","ext":".exe","use_cross":"false"}]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "macos-arm64" ]; then
+            echo "mode=desktop" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[{"id":"macos-arm64","os":"macos-latest","rust_target":"aarch64-apple-darwin","ext":"","use_cross":"false"}]}' >> $GITHUB_OUTPUT
+          elif [ "$TARGET" = "macos-x64" ]; then
+            echo "mode=desktop" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[{"id":"macos-x64","os":"macos-latest","rust_target":"x86_64-apple-darwin","ext":"","use_cross":"false"}]}' >> $GITHUB_OUTPUT
+          else
+            echo "mode=desktop" >> $GITHUB_OUTPUT
+            echo 'matrix={"include":[{"id":"linux-x64","os":"ubuntu-latest","rust_target":"x86_64-unknown-linux-gnu","ext":"","use_cross":"false"}]}' >> $GITHUB_OUTPUT
+          fi
+
+  compile-desktop:
+    needs: prepare-matrix
+    if: needs.prepare-matrix.outputs.mode == 'desktop'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.prepare-matrix.outputs.matrix) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack ZIP archive if uploaded
+        shell: bash
+        run: |
+          if [ -f uploaded_project.zip ]; then
+            unzip -o uploaded_project.zip -d .
+          fi
+
+      - name: Install Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_target }}
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ${{ matrix.id }}
+
+      - name: Install cross for Linux ARM64
+        if: matrix.use_cross == 'true'
+        shell: bash
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Build Rust Desktop Binary
+        shell: bash
+        env:
+          BIN_NAME: ${{ github.event.inputs.bin_name }}
+          PROFILE: ${{ github.event.inputs.build_profile }}
+          STRIP_OPT: ${{ github.event.inputs.strip_symbols }}
+          RUST_TARGET: ${{ matrix.rust_target }}
+          BIN_EXT: ${{ matrix.ext }}
+          USE_CROSS: ${{ matrix.use_cross }}
+        run: |
+          if [ "$PROFILE" = "release" ]; then
+            PROFILE_FLAG="--release"
+            OUT_DIR="target/$RUST_TARGET/release"
+          else
+            PROFILE_FLAG=""
+            OUT_DIR="target/$RUST_TARGET/debug"
+          fi
+
+          if [ "$USE_CROSS" = "true" ]; then
+            cross build $PROFILE_FLAG --target "$RUST_TARGET"
+          else
+            cargo build $PROFILE_FLAG --target "$RUST_TARGET"
+          fi
+
+          SRC_BIN="$OUT_DIR/${BIN_NAME}${BIN_EXT}"
+          if [ ! -f "$SRC_BIN" ]; then
+            SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" ! -name "*.dylib" | head -n 1)
+          fi
+
+          if [ "$STRIP_OPT" = "strip" ] && [ "$BIN_EXT" != ".exe" ] && [ "$USE_CROSS" != "true" ]; then
+            strip "$SRC_BIN" || true
+          fi
+
+          mkdir -p dist-artifact
+          cp "$SRC_BIN" "dist-artifact/${BIN_NAME}-${{ matrix.id }}${BIN_EXT}"
+
+      - name: Upload Compiled Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.id }}
+          path: dist-artifact/*
+
+  compile-android-termux:
+    needs: prepare-matrix
+    if: needs.prepare-matrix.outputs.mode == 'android-termux'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack ZIP archive if uploaded
+        run: |
+          if [ -f uploaded_project.zip ]; then
+            unzip -o uploaded_project.zip -d .
+          fi
+
+      - name: Install Rust Toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: android-termux
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Build Android ARM64 Termux Binary
+        env:
+          BIN_NAME: ${{ github.event.inputs.bin_name }}
+          PROFILE: ${{ github.event.inputs.build_profile }}
+          STRIP_OPT: ${{ github.event.inputs.strip_symbols }}
+        run: |
+          if [ "$PROFILE" = "release" ]; then
+            PROFILE_FLAG="--release"
+            OUT_DIR="target/aarch64-linux-android/release"
+          else
+            PROFILE_FLAG=""
+            OUT_DIR="target/aarch64-linux-android/debug"
+          fi
+          cargo ndk -t arm64-v8a --platform 24 build $PROFILE_FLAG
+          SRC_BIN="$OUT_DIR/${BIN_NAME}"
+          if [ ! -f "$SRC_BIN" ]; then
+            SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" | head -n 1)
+          fi
+          if [ "$STRIP_OPT" = "strip" ]; then
+            NDK_STRIP=$(find "$ANDROID_NDK_HOME" -name "llvm-strip" | head -n 1)
+            [ -n "$NDK_STRIP" ] && "$NDK_STRIP" "$SRC_BIN" || true
+          fi
+          mkdir -p dist-artifact
+          cp "$SRC_BIN" "dist-artifact/${BIN_NAME}-android-arm64"
+
+      - name: Upload Termux Binary Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-android-termux
+          path: dist-artifact/*
+
+  compile-android-apk:
+    needs: prepare-matrix
+    if: needs.prepare-matrix.outputs.mode == 'android-apk'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack ZIP archive if uploaded
+        run: |
+          if [ -f uploaded_project.zip ]; then
+            unzip -o uploaded_project.zip -d .
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Install Gradle 8.9
+        run: |
+          curl -sLO https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q gradle-8.9-bin.zip
+          echo "$PWD/gradle-8.9/bin" >> $GITHUB_PATH
+
+      - name: Install Rust Android Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Cache Cargo Dependencies
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: android-apk
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk
+
+      - name: Prepare Android cdylib Crate & 16KB Page Alignment
+        env:
+          BIN_NAME: ${{ github.event.inputs.bin_name }}
+        run: |
+          python3 - << 'PY'
+          import os, re
+
+          bin_name = re.sub(r'[^a-zA-Z0-9_]', '_', os.environ.get('BIN_NAME', 'rust_app'))
+          with open('Cargo.toml', 'r', encoding='utf-8') as f:
+              toml = f.read()
+
+          # Ensure [lib] crate-type = ["cdylib"] exists
+          if '[lib]' not in toml:
+              toml += f'\n[lib]\nname = "{bin_name}"\ncrate-type = ["cdylib"]\n'
+          elif 'cdylib' not in toml:
+              toml = toml.replace('[lib]', '[lib]\ncrate-type = ["cdylib"]')
+
+          # Ensure android-activity dependency is present
+          if 'android-activity' not in toml:
+              if '[dependencies]' not in toml:
+                  toml += '\n[dependencies]\n'
+              toml += 'android-activity = { version = "0.6", features = ["native-activity"] }\n'
+              toml += 'log = "0.4"\nandroid_logger = "0.14"\n'
+
+          with open('Cargo.toml', 'w', encoding='utf-8') as f:
+              f.write(toml)
+
+          # Configure 16 KB ELF alignment for Android 15/16+ devices
+          os.makedirs('.cargo', exist_ok=True)
+          with open('.cargo/config.toml', 'w', encoding='utf-8') as f:
+              f.write('[target.\'cfg(target_os = "android")\']\nrustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384"]\n')
+
+          # Check if user already wrote src/lib.rs with android_main; otherwise wrap src/main.rs
+          lib_code = ''
+          if os.path.exists('src/lib.rs'):
+              with open('src/lib.rs', 'r', encoding='utf-8') as f:
+                  lib_code = f.read()
+
+          if 'android_main' not in lib_code:
+              main_code = ''
+              if os.path.exists('src/main.rs'):
+                  with open('src/main.rs', 'r', encoding='utf-8') as f:
+                      main_code = f.read()
+              wrapper = (
+                  'use android_activity::AndroidApp;\n'
+                  'use android_logger::Config;\n'
+                  'use log::LevelFilter;\n\n'
+                  '#[allow(dead_code)]\n'
+                  'mod user_app {\n' + main_code + '\n}\n\n'
+                  '#[no_mangle]\n'
+                  'pub extern "C" fn android_main(app: AndroidApp) {\n'
+                  '    android_logger::init_once(Config::default().with_max_level(LevelFilter::Info));\n'
+                  '    log::info!("CargoForge Android NativeActivity started");\n'
+                  '    user_app::main();\n'
+                  '    let _ = app;\n'
+                  '}\n'
+              )
+              with open('src/lib.rs', 'w', encoding='utf-8') as f:
+                  f.write(wrapper)
+          PY
+
+      - name: Compile Native Android Shared Libraries (.so via cargo-ndk)
+        env:
+          PROFILE: ${{ github.event.inputs.build_profile }}
+        run: |
+          if [ "$PROFILE" = "release" ]; then
+            PROFILE_FLAG="--release"
+          else
+            PROFILE_FLAG=""
+          fi
+          mkdir -p android-wrapper/app/src/main/jniLibs
+          cargo ndk -t arm64-v8a -t armeabi-v7a --platform 24 -o android-wrapper/app/src/main/jniLibs build $PROFILE_FLAG
+
+      - name: Scaffold & Build Signed Android APK
+        env:
+          BIN_NAME: ${{ github.event.inputs.bin_name }}
+          PKG_ID: ${{ github.event.inputs.android_pkg_id }}
+          APP_LABEL: ${{ github.event.inputs.android_app_label }}
+        run: |
+          yes | ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
+          ${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null 2>&1 || true
+
+          mkdir -p signing
+          if [ ! -f signing/cargoforge-debug.jks ]; then
+            keytool -genkeypair -v -noprompt \
+              -keystore signing/cargoforge-debug.jks \
+              -alias cargoforge \
+              -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -storepass storepass123 \
+              -keypass storepass123 \
+              -dname "CN=CargoForge, OU=Mobile, O=Developer, L=City, ST=State, C=US"
+          fi
+
+          python3 - << 'PY'
+          import os, re
+          bin_name = re.sub(r'[^a-zA-Z0-9_]', '_', os.environ.get('BIN_NAME', 'rust_app'))
+          pkg_id = os.environ.get('PKG_ID', 'com.erik.rustapp')
+          app_label = os.environ.get('APP_LABEL', 'Rust Mobile App').replace('"', '\\"')
+
+          os.makedirs('android-wrapper/app/src/main', exist_ok=True)
+          with open('android-wrapper/settings.gradle', 'w') as f:
+              f.write('pluginManagement {\n    repositories {\n        google()\n        mavenCentral()\n        gradlePluginPortal()\n    }\n}\ndependencyResolutionManagement {\n    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n    repositories {\n        google()\n        mavenCentral()\n    }\n}\nrootProject.name = "CargoForgeAndroid"\ninclude(":app")\n')
+
+          with open('android-wrapper/build.gradle', 'w') as f:
+              f.write('plugins {\n    id "com.android.application" version "8.5.2" apply false\n}\n')
+
+          with open('android-wrapper/gradle.properties', 'w') as f:
+              f.write('android.useAndroidX=true\norg.gradle.jvmargs=-Xmx2048m\n')
+
+          with open('android-wrapper/app/build.gradle', 'w') as f:
+              f.write(f'''plugins {{
+              id "com.android.application"
+          }}
+          android {{
+              namespace "{pkg_id}"
+              compileSdk 35
+              defaultConfig {{
+                  applicationId "{pkg_id}"
+                  minSdk 24
+                  targetSdk 35
+                  versionCode 1
+                  versionName "1.0.0"
+              }}
+              signingConfigs {{
+                  release {{
+                      storeFile file("../../signing/cargoforge-debug.jks")
+                      storePassword "storepass123"
+                      keyAlias "cargoforge"
+                      keyPassword "storepass123"
+                  }}
+              }}
+              buildTypes {{
+                  release {{
+                      minifyEnabled false
+                      signingConfig signingConfigs.release
+                  }}
+              }}
+          }}
+          ''')
+
+          with open('android-wrapper/app/src/main/AndroidManifest.xml', 'w') as f:
+              f.write(f'''<?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="{app_label}"
+                  android:hasCode="false">
+                  <activity
+                      android:name="android.app.NativeActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|keyboardHidden|screenSize">
+                      <meta-data android:name="android.app.lib_name" android:value="{bin_name}" />
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          ''')
+          PY
+
+          cd android-wrapper
+          gradle assembleRelease --no-daemon --stacktrace
+          cd ..
+
+          mkdir -p dist-artifact
+          cp android-wrapper/app/build/outputs/apk/release/*.apk "dist-artifact/${BIN_NAME}-android.apk"
+
+      - name: Upload Signed Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-android-apk
+          path: dist-artifact/*
+
+  stage-dist:
+    needs: [prepare-matrix, compile-desktop, compile-android-termux, compile-android-apk]
+    if: always() && (needs.compile-desktop.result == 'success' || needs.compile-android-termux.result == 'success' || needs.compile-android-apk.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download All Built Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-artifacts
+          merge-multiple: true
+
+      - name: Commit Binaries & APKs to dist/ for Direct Studio Download
+        run: |
+          mkdir -p dist
+          cp -f downloaded-artifacts/* dist/
+          chmod +x dist/* || true
+          git config user.name "CargoForge Bot"
+          git config user.email "bot@cargoforge.local"
+          git add dist/
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish compiled Rust binaries / APKs to dist/" || true
+            git pull --rebase || true
+            git push || true
+          fi
+          ls -lh dist/
