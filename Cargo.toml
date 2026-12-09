@@ -7,3 +7,6 @@ edition = "2021"
 eframe = { version = "0.31", features = ["android-native-activity"] }
 egui = "0.31"
 winit = { version = "0.30", features = ["android-native-activity"] }
+log = "0.4"
+android_logger = "0.14"
+android-activity = { version = "0.6", features = ["native-activity"] }
