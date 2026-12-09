@@ -1,3 +1,4 @@
+```rust
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use eframe::egui;
@@ -65,3 +66,4 @@ fn main() -> eframe::Result {
 
 #[cfg(target_os = "android")]
 fn main() {}
+```
