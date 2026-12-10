@@ -86,6 +86,36 @@ jobs:
             unzip -o uploaded_project.zip -d .
           fi
 
+      - name: Prepare Binary Entrypoint (Desktop)
+        shell: bash
+        run: |
+          python3 - << 'PY'
+          import os, re, shutil
+
+          # Normalize legacy eframe::egui_winit::winit:: paths if present
+          for rs_path in ('src/lib.rs', 'src/main.rs'):
+              if os.path.exists(rs_path):
+                  with open(rs_path, 'r', encoding='utf-8') as f:
+                      txt = f.read()
+                  if 'eframe::egui_winit::winit::' in txt:
+                      txt = txt.replace('eframe::egui_winit::winit::', 'winit::')
+                      with open(rs_path, 'w', encoding='utf-8') as f:
+                          f.write(txt)
+
+          # If project only has src/lib.rs with fn main(), promote it to src/main.rs for binary build
+          if not os.path.exists('src/main.rs') and os.path.exists('src/lib.rs'):
+              with open('src/lib.rs', 'r', encoding='utf-8') as f:
+                  lib_txt = f.read()
+              if re.search(r'\bfn\s+main\s*\(', lib_txt):
+                  shutil.move('src/lib.rs', 'src/main.rs')
+                  if os.path.exists('Cargo.toml'):
+                      with open('Cargo.toml', 'r', encoding='utf-8') as f:
+                          toml = f.read()
+                      toml = re.sub(r'\n?\[lib\][\s\S]*?(?=\n\[|\Z)', '', toml)
+                      with open('Cargo.toml', 'w', encoding='utf-8') as f:
+                          f.write(toml.rstrip() + '\n')
+          PY
+
       - name: Install Linux GUI & Graphics System Headers (if GUI crates used)
         if: matrix.id == 'linux-x64'
         shell: bash
@@ -137,7 +167,16 @@ jobs:
 
           SRC_BIN="$OUT_DIR/${BIN_NAME}${BIN_EXT}"
           if [ ! -f "$SRC_BIN" ]; then
-            SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" ! -name "*.dylib" | head -n 1)
+            if [ "$BIN_EXT" = ".exe" ]; then
+              SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -name "*.exe" | head -n 1)
+            else
+              SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" ! -name "*.dylib" ! -name "*.rlib" ! -name "*.a" | head -n 1)
+            fi
+          fi
+
+          if [ -z "$SRC_BIN" ] || [ ! -f "$SRC_BIN" ]; then
+            echo "error: No compiled executable binary found in $OUT_DIR. Ensure src/main.rs exists and defines fn main()." | tee -a build-output.log
+            exit 1
           fi
 
           if [ "$STRIP_OPT" = "strip" ] && [ "$BIN_EXT" != ".exe" ] && [ "$USE_CROSS" != "true" ]; then
@@ -196,6 +235,43 @@ jobs:
             unzip -o uploaded_project.zip -d .
           fi
 
+      - name: Prepare Binary Entrypoint (Termux CLI)
+        run: |
+          python3 - << 'PY'
+          import os, re, shutil
+
+          for rs_path in ('src/lib.rs', 'src/main.rs'):
+              if os.path.exists(rs_path):
+                  with open(rs_path, 'r', encoding='utf-8') as f:
+                      txt = f.read()
+                  if 'eframe::egui_winit::winit::' in txt:
+                      txt = txt.replace('eframe::egui_winit::winit::', 'winit::')
+                      with open(rs_path, 'w', encoding='utf-8') as f:
+                          f.write(txt)
+
+          if os.path.exists('Cargo.toml'):
+              with open('Cargo.toml', 'r', encoding='utf-8') as f:
+                  toml = f.read()
+              if re.search(r'^\s*eframe\s*=', toml, re.M) and not re.search(r'^\s*winit\s*=', toml, re.M):
+                  if not re.search(r'^\s*\[dependencies\]\s*$', toml, re.M):
+                      toml = toml.rstrip() + '\n\n[dependencies]\n'
+                  toml = re.sub(
+                      r'(^\s*\[dependencies\]\s*$)',
+                      r'\1\nwinit = { version = "0.30", features = ["android-native-activity"] }',
+                      toml,
+                      count=1,
+                      flags=re.M
+                  )
+              if not os.path.exists('src/main.rs') and os.path.exists('src/lib.rs'):
+                  with open('src/lib.rs', 'r', encoding='utf-8') as f:
+                      lib_txt = f.read()
+                  if re.search(r'\bfn\s+main\s*\(', lib_txt):
+                      shutil.move('src/lib.rs', 'src/main.rs')
+                      toml = re.sub(r'\n?\[lib\][\s\S]*?(?=\n\[|\Z)', '', toml)
+              with open('Cargo.toml', 'w', encoding='utf-8') as f:
+                  f.write(toml.rstrip() + '\n')
+          PY
+
       - name: Install Rust Toolchain (aarch64-linux-android)
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -229,7 +305,11 @@ jobs:
           cargo ndk -t arm64-v8a --platform 24 build $PROFILE_FLAG 2>&1 | tee -a build-output.log
           SRC_BIN="$OUT_DIR/${BIN_NAME}"
           if [ ! -f "$SRC_BIN" ]; then
-            SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" | head -n 1)
+            SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" ! -name "*.rlib" ! -name "*.a" | head -n 1)
+          fi
+          if [ -z "$SRC_BIN" ] || [ ! -f "$SRC_BIN" ]; then
+            echo "error: No compiled Termux binary found in $OUT_DIR. Ensure src/main.rs exists and defines fn main()." | tee -a build-output.log
+            exit 1
           fi
           if [ "$STRIP_OPT" = "strip" ]; then
             NDK_STRIP=$(find "$ANDROID_NDK_HOME" -name "llvm-strip" | head -n 1)
