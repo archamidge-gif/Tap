@@ -1,21 +1,21 @@
-Run ID: 48434565765
+Run ID: 48435761935
 Job: compile-desktop
-   Compiling xcursor v0.3.12
    Compiling linux-raw-sys v0.4.15
-   Compiling cursor-icon v1.2.0
-   Compiling ab_glyph_rasterizer v0.1.10
-   Compiling xkeysym v0.2.1
+   Compiling xcursor v0.3.12
+   Compiling litemap v0.8.3
    Compiling hex v0.4.3
+   Compiling writeable v0.6.4
+   Compiling xkeysym v0.2.1
    Compiling xml-rs v0.8.29
    Compiling utf_types v1.0.0
-   Compiling litemap v0.8.3
-   Compiling writeable v0.6.4
+   Compiling ab_glyph_rasterizer v0.1.10
+   Compiling cursor-icon v1.2.0
+   Compiling wayland-csd-frame v0.3.0
+   Compiling ab_glyph v0.2.32
    Compiling utf8_iter v1.1.0
-   Compiling icu_locale_core v2.4.0
    Compiling zbus v4.4.0
    Compiling gl_generator v0.14.0
-   Compiling ab_glyph v0.2.32
-   Compiling wayland-csd-frame v0.3.0
+   Compiling icu_locale_core v2.4.0
    Compiling wayland-cursor v0.31.14
    Compiling zbus-lockstep-macros v0.4.4
    Compiling wayland-protocols-wlr v0.3.12
@@ -23,43 +23,43 @@ Job: compile-desktop
    Compiling potential_utf v0.1.6
    Compiling x11-dl v2.21.0
    Compiling memmap2 v0.9.12
-   Compiling icu_properties_data v2.4.0
-   Compiling simd-adler32 v0.3.10
+   Compiling parking_lot_core v0.9.12
    Compiling icu_normalizer_data v2.4.0
    Compiling percent-encoding v2.3.2
-   Compiling parking_lot_core v0.9.12
-   Compiling calloop v0.13.0
+   Compiling simd-adler32 v0.3.10
+   Compiling icu_properties_data v2.4.0
    Compiling atspi-common v0.6.0
+   Compiling calloop v0.13.0
    Compiling icu_collections v2.4.0
    Compiling icu_provider v2.4.0
-   Compiling scopeguard v1.2.0
    Compiling accesskit v0.17.1
    Compiling adler2 v2.0.1
+   Compiling scopeguard v1.2.0
    Compiling strict-num v0.1.1
    Compiling crc32fast v1.5.6
-   Compiling arrayref v0.3.9
    Compiling smithay-client-toolkit v0.19.2
+   Compiling arrayref v0.3.9
    Compiling tiny-skia-path v0.11.4
    Compiling lock_api v0.4.14
    Compiling calloop-wayland-source v0.3.0
-   Compiling gethostname v1.1.0
    Compiling num-traits v0.2.19
+   Compiling gethostname v1.1.0
+   Compiling foldhash v0.1.5
    Compiling as-raw-xcb-connection v1.0.1
    Compiling x11rb-protocol v0.13.2
-   Compiling foldhash v0.1.5
    Compiling hashbrown v0.15.5
-   Compiling parking_lot v0.12.5
-   Compiling icu_normalizer v2.4.0
    Compiling icu_properties v2.4.0
-   Compiling x11rb v0.13.2
+   Compiling icu_normalizer v2.4.0
+   Compiling parking_lot v0.12.5
    Compiling atspi-proxies v0.6.0
+   Compiling x11rb v0.13.2
    Compiling tiny-skia v0.11.4
    Compiling miniz_oxide v0.9.1
    Compiling immutable-chunkmap v2.1.8
    Compiling emath v0.31.1
    Compiling winit v0.30.13
-   Compiling raw-window-handle v0.6.2
    Compiling thiserror v2.0.21
+   Compiling raw-window-handle v0.6.2
    Compiling ecolor v0.31.1
    Compiling accesskit_consumer v0.26.0
    Compiling flate2 v1.1.11
@@ -74,13 +74,13 @@ Job: compile-desktop
    Compiling wayland-protocols-plasma v0.3.12
    Compiling calloop v0.14.5
    Compiling thiserror-impl v2.0.21
-   Compiling epaint_default_fonts v0.31.1
-   Compiling nohash-hasher v0.2.0
    Compiling pxfm v0.1.30
    Compiling dpi v0.1.2
-   Compiling smol_str v0.2.2
    Compiling profiling v1.0.18
    Compiling smithay-client-toolkit v0.20.0
+   Compiling epaint_default_fonts v0.31.1
+   Compiling nohash-hasher v0.2.0
+   Compiling smol_str v0.2.2
    Compiling epaint v0.31.1
    Compiling moxcms v0.8.1
    Compiling calloop-wayland-source v0.4.2
@@ -89,8 +89,8 @@ Job: compile-desktop
    Compiling idna v1.1.0
    Compiling accesskit_atspi_common v0.10.1
    Compiling form_urlencoded v1.2.3
-   Compiling wayland-protocols-experimental v20250721.0.1
    Compiling wayland-protocols-misc v0.3.12
+   Compiling wayland-protocols-experimental v20250721.0.1
    Compiling glutin v0.32.3
    Compiling byteorder-lite v0.1.0
    Compiling image v0.25.10
@@ -99,15 +99,15 @@ Job: compile-desktop
    Compiling egui v0.31.1
    Compiling glutin-winit v0.5.0
    Compiling accesskit_winit v0.23.1
+   Compiling arboard v3.7.0
    Compiling webbrowser v1.2.8
    Compiling smithay-clipboard v0.7.3
-   Compiling arboard v3.7.0
+   Compiling web-time v1.1.0
    Compiling litrs v1.1.0
    Compiling glow v0.16.0
-   Compiling web-time v1.1.0
-   Compiling egui-winit v0.31.1
    Compiling egui_glow v0.31.1
    Compiling document-features v0.2.12
+   Compiling egui-winit v0.31.1
    Compiling eframe v0.31.1
    Compiling rust_app v0.1.0 (/home/runner/work/Tap/Tap)
 warning: function `main` is never used
@@ -119,4 +119,4 @@ warning: function `main` is never used
    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
 
 warning: `rust_app` (lib) generated 1 warning
-    Finished `release` profile [optimized] target(s) in 1m 56s
+    Finished `release` profile [optimized] target(s) in 2m 05s
