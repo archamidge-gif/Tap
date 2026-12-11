@@ -79,17 +79,96 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Unpack ZIP archive if uploaded
+      - name: Unpack ZIP archive & locate Cargo.toml
         shell: bash
         run: |
-          if [ -f uploaded_project.zip ]; then
-            unzip -o uploaded_project.zip -d .
-          fi
+          set -o pipefail
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY' 2>&1 | tee -a build-output.log
+          import os, shutil, sys, zipfile
+
+          SKIP_DIRS = {'__MACOSX', '.git', '.github', 'target', 'dist', 'dist-artifact', 'android-wrapper', 'signing', '_cargoforge_unzip'}
+
+          def find_cargo_root(base_dir):
+              matches = []
+              for root, dirs, files in os.walk(base_dir):
+                  dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                  if 'Cargo.toml' in files:
+                      rel = os.path.relpath(root, base_dir)
+                      depth = 0 if rel == '.' else len(rel.split(os.sep))
+                      matches.append((depth, root))
+              matches.sort(key=lambda x: (x[0], x[1]))
+              return matches[0][1] if matches else None
+
+          def copy_project_to_root(src_dir):
+              if os.path.abspath(src_dir) == os.path.abspath('.'):
+                  return
+              for stale in ('Cargo.toml', 'Cargo.lock', 'src'):
+                  if os.path.isdir(stale):
+                      shutil.rmtree(stale)
+                  elif os.path.exists(stale):
+                      os.remove(stale)
+              for entry in os.listdir(src_dir):
+                  if entry in SKIP_DIRS:
+                      continue
+                  s = os.path.join(src_dir, entry)
+                  d = os.path.join('.', entry)
+                  if os.path.isdir(s):
+                      shutil.copytree(s, d, dirs_exist_ok=True)
+                  else:
+                      shutil.copy2(s, d)
+
+          if os.path.exists('uploaded_project.zip'):
+              tmp_dir = '_cargoforge_unzip'
+              if os.path.exists(tmp_dir):
+                  shutil.rmtree(tmp_dir)
+              os.makedirs(tmp_dir, exist_ok=True)
+              with zipfile.ZipFile('uploaded_project.zip', 'r') as zf:
+                  for info in zf.infolist():
+                      norm = info.filename.replace('\\', '/').lstrip('/')
+                      if not norm or norm.startswith('__MACOSX/') or '/../' in f'/{norm}/':
+                          continue
+                      dest = os.path.join(tmp_dir, norm)
+                      if info.is_dir() or norm.endswith('/'):
+                          os.makedirs(dest, exist_ok=True)
+                      else:
+                          os.makedirs(os.path.dirname(dest), exist_ok=True)
+                          with zf.open(info, 'r') as src_f, open(dest, 'wb') as dst_f:
+                              shutil.copyfileobj(src_f, dst_f)
+
+              cargo_root = find_cargo_root(tmp_dir)
+              if not cargo_root:
+                  found = []
+                  for r, _, fs in os.walk(tmp_dir):
+                      for f in fs:
+                          found.append(os.path.relpath(os.path.join(r, f), tmp_dir))
+                  print('error: Could not find Cargo.toml anywhere inside uploaded_project.zip.')
+                  print('Files found in ZIP: ' + (', '.join(found[:25]) if found else '(empty archive)'))
+                  shutil.rmtree(tmp_dir, ignore_errors=True)
+                  sys.exit(1)
+
+              rel_found = os.path.relpath(cargo_root, tmp_dir)
+              print(f'Unpacked uploaded_project.zip -> located Cargo.toml at: {rel_found}')
+              copy_project_to_root(cargo_root)
+              shutil.rmtree(tmp_dir, ignore_errors=True)
+
+          if not os.path.exists('Cargo.toml'):
+              repo_cargo_root = find_cargo_root('.')
+              if repo_cargo_root:
+                  rel_found = os.path.relpath(repo_cargo_root, '.')
+                  print(f'Located Cargo.toml in subdirectory: {rel_found} -> staging to workspace root')
+                  copy_project_to_root(repo_cargo_root)
+              else:
+                  print('error: Could not find Cargo.toml in repository root or any subdirectory.')
+                  print('Root contents: ' + ', '.join(sorted(os.listdir('.'))[:25]))
+                  sys.exit(1)
+          PY
 
       - name: Prepare Binary Entrypoint (Desktop)
         shell: bash
         run: |
-          python3 - << 'PY'
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY'
           import os, re, shutil
 
           # Normalize legacy eframe::egui_winit::winit:: paths if present
@@ -167,11 +246,26 @@ jobs:
 
           SRC_BIN="$OUT_DIR/${BIN_NAME}${BIN_EXT}"
           if [ ! -f "$SRC_BIN" ]; then
-            if [ "$BIN_EXT" = ".exe" ]; then
-              SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -name "*.exe" | head -n 1)
-            else
-              SRC_BIN=$(find "$OUT_DIR" -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.so" ! -name "*.dylib" ! -name "*.rlib" ! -name "*.a" | head -n 1)
-            fi
+            PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+            SRC_BIN=$("$PY_BIN" - "$OUT_DIR" "$BIN_EXT" << 'PY'
+          import os, sys
+          out_dir, ext = sys.argv[1], sys.argv[2]
+          skip_exts = ('.d', '.so', '.dylib', '.rlib', '.a', '.rmeta', '.pdb', '.lib', '.exp')
+          if os.path.isdir(out_dir):
+              for name in sorted(os.listdir(out_dir)):
+                  p = os.path.join(out_dir, name)
+                  if not os.path.isfile(p):
+                      continue
+                  if ext == '.exe':
+                      if name.endswith('.exe'):
+                          print(p)
+                          break
+                  else:
+                      if not name.endswith(skip_exts) and os.access(p, os.X_OK):
+                          print(p)
+                          break
+          PY
+            )
           fi
 
           if [ -z "$SRC_BIN" ] || [ ! -f "$SRC_BIN" ]; then
@@ -197,7 +291,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          python3 - << 'PY'
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY'
           import os, re
           run_id = os.environ.get('GITHUB_RUN_ID', '')
           job_name = os.environ.get('GITHUB_JOB', '')
@@ -229,11 +324,90 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Unpack ZIP archive if uploaded
+      - name: Unpack ZIP archive & locate Cargo.toml
+        shell: bash
         run: |
-          if [ -f uploaded_project.zip ]; then
-            unzip -o uploaded_project.zip -d .
-          fi
+          set -o pipefail
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY' 2>&1 | tee -a build-output.log
+          import os, shutil, sys, zipfile
+
+          SKIP_DIRS = {'__MACOSX', '.git', '.github', 'target', 'dist', 'dist-artifact', 'android-wrapper', 'signing', '_cargoforge_unzip'}
+
+          def find_cargo_root(base_dir):
+              matches = []
+              for root, dirs, files in os.walk(base_dir):
+                  dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                  if 'Cargo.toml' in files:
+                      rel = os.path.relpath(root, base_dir)
+                      depth = 0 if rel == '.' else len(rel.split(os.sep))
+                      matches.append((depth, root))
+              matches.sort(key=lambda x: (x[0], x[1]))
+              return matches[0][1] if matches else None
+
+          def copy_project_to_root(src_dir):
+              if os.path.abspath(src_dir) == os.path.abspath('.'):
+                  return
+              for stale in ('Cargo.toml', 'Cargo.lock', 'src'):
+                  if os.path.isdir(stale):
+                      shutil.rmtree(stale)
+                  elif os.path.exists(stale):
+                      os.remove(stale)
+              for entry in os.listdir(src_dir):
+                  if entry in SKIP_DIRS:
+                      continue
+                  s = os.path.join(src_dir, entry)
+                  d = os.path.join('.', entry)
+                  if os.path.isdir(s):
+                      shutil.copytree(s, d, dirs_exist_ok=True)
+                  else:
+                      shutil.copy2(s, d)
+
+          if os.path.exists('uploaded_project.zip'):
+              tmp_dir = '_cargoforge_unzip'
+              if os.path.exists(tmp_dir):
+                  shutil.rmtree(tmp_dir)
+              os.makedirs(tmp_dir, exist_ok=True)
+              with zipfile.ZipFile('uploaded_project.zip', 'r') as zf:
+                  for info in zf.infolist():
+                      norm = info.filename.replace('\\', '/').lstrip('/')
+                      if not norm or norm.startswith('__MACOSX/') or '/../' in f'/{norm}/':
+                          continue
+                      dest = os.path.join(tmp_dir, norm)
+                      if info.is_dir() or norm.endswith('/'):
+                          os.makedirs(dest, exist_ok=True)
+                      else:
+                          os.makedirs(os.path.dirname(dest), exist_ok=True)
+                          with zf.open(info, 'r') as src_f, open(dest, 'wb') as dst_f:
+                              shutil.copyfileobj(src_f, dst_f)
+
+              cargo_root = find_cargo_root(tmp_dir)
+              if not cargo_root:
+                  found = []
+                  for r, _, fs in os.walk(tmp_dir):
+                      for f in fs:
+                          found.append(os.path.relpath(os.path.join(r, f), tmp_dir))
+                  print('error: Could not find Cargo.toml anywhere inside uploaded_project.zip.')
+                  print('Files found in ZIP: ' + (', '.join(found[:25]) if found else '(empty archive)'))
+                  shutil.rmtree(tmp_dir, ignore_errors=True)
+                  sys.exit(1)
+
+              rel_found = os.path.relpath(cargo_root, tmp_dir)
+              print(f'Unpacked uploaded_project.zip -> located Cargo.toml at: {rel_found}')
+              copy_project_to_root(cargo_root)
+              shutil.rmtree(tmp_dir, ignore_errors=True)
+
+          if not os.path.exists('Cargo.toml'):
+              repo_cargo_root = find_cargo_root('.')
+              if repo_cargo_root:
+                  rel_found = os.path.relpath(repo_cargo_root, '.')
+                  print(f'Located Cargo.toml in subdirectory: {rel_found} -> staging to workspace root')
+                  copy_project_to_root(repo_cargo_root)
+              else:
+                  print('error: Could not find Cargo.toml in repository root or any subdirectory.')
+                  print('Root contents: ' + ', '.join(sorted(os.listdir('.'))[:25]))
+                  sys.exit(1)
+          PY
 
       - name: Prepare Binary Entrypoint (Termux CLI)
         run: |
@@ -329,7 +503,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          python3 - << 'PY'
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY'
           import os, re
           run_id = os.environ.get('GITHUB_RUN_ID', '')
           job_name = os.environ.get('GITHUB_JOB', '')
@@ -361,11 +536,90 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Unpack ZIP archive if uploaded
+      - name: Unpack ZIP archive & locate Cargo.toml
+        shell: bash
         run: |
-          if [ -f uploaded_project.zip ]; then
-            unzip -o uploaded_project.zip -d .
-          fi
+          set -o pipefail
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY' 2>&1 | tee -a build-output.log
+          import os, shutil, sys, zipfile
+
+          SKIP_DIRS = {'__MACOSX', '.git', '.github', 'target', 'dist', 'dist-artifact', 'android-wrapper', 'signing', '_cargoforge_unzip'}
+
+          def find_cargo_root(base_dir):
+              matches = []
+              for root, dirs, files in os.walk(base_dir):
+                  dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+                  if 'Cargo.toml' in files:
+                      rel = os.path.relpath(root, base_dir)
+                      depth = 0 if rel == '.' else len(rel.split(os.sep))
+                      matches.append((depth, root))
+              matches.sort(key=lambda x: (x[0], x[1]))
+              return matches[0][1] if matches else None
+
+          def copy_project_to_root(src_dir):
+              if os.path.abspath(src_dir) == os.path.abspath('.'):
+                  return
+              for stale in ('Cargo.toml', 'Cargo.lock', 'src'):
+                  if os.path.isdir(stale):
+                      shutil.rmtree(stale)
+                  elif os.path.exists(stale):
+                      os.remove(stale)
+              for entry in os.listdir(src_dir):
+                  if entry in SKIP_DIRS:
+                      continue
+                  s = os.path.join(src_dir, entry)
+                  d = os.path.join('.', entry)
+                  if os.path.isdir(s):
+                      shutil.copytree(s, d, dirs_exist_ok=True)
+                  else:
+                      shutil.copy2(s, d)
+
+          if os.path.exists('uploaded_project.zip'):
+              tmp_dir = '_cargoforge_unzip'
+              if os.path.exists(tmp_dir):
+                  shutil.rmtree(tmp_dir)
+              os.makedirs(tmp_dir, exist_ok=True)
+              with zipfile.ZipFile('uploaded_project.zip', 'r') as zf:
+                  for info in zf.infolist():
+                      norm = info.filename.replace('\\', '/').lstrip('/')
+                      if not norm or norm.startswith('__MACOSX/') or '/../' in f'/{norm}/':
+                          continue
+                      dest = os.path.join(tmp_dir, norm)
+                      if info.is_dir() or norm.endswith('/'):
+                          os.makedirs(dest, exist_ok=True)
+                      else:
+                          os.makedirs(os.path.dirname(dest), exist_ok=True)
+                          with zf.open(info, 'r') as src_f, open(dest, 'wb') as dst_f:
+                              shutil.copyfileobj(src_f, dst_f)
+
+              cargo_root = find_cargo_root(tmp_dir)
+              if not cargo_root:
+                  found = []
+                  for r, _, fs in os.walk(tmp_dir):
+                      for f in fs:
+                          found.append(os.path.relpath(os.path.join(r, f), tmp_dir))
+                  print('error: Could not find Cargo.toml anywhere inside uploaded_project.zip.')
+                  print('Files found in ZIP: ' + (', '.join(found[:25]) if found else '(empty archive)'))
+                  shutil.rmtree(tmp_dir, ignore_errors=True)
+                  sys.exit(1)
+
+              rel_found = os.path.relpath(cargo_root, tmp_dir)
+              print(f'Unpacked uploaded_project.zip -> located Cargo.toml at: {rel_found}')
+              copy_project_to_root(cargo_root)
+              shutil.rmtree(tmp_dir, ignore_errors=True)
+
+          if not os.path.exists('Cargo.toml'):
+              repo_cargo_root = find_cargo_root('.')
+              if repo_cargo_root:
+                  rel_found = os.path.relpath(repo_cargo_root, '.')
+                  print(f'Located Cargo.toml in subdirectory: {rel_found} -> staging to workspace root')
+                  copy_project_to_root(repo_cargo_root)
+              else:
+                  print('error: Could not find Cargo.toml in repository root or any subdirectory.')
+                  print('Root contents: ' + ', '.join(sorted(os.listdir('.'))[:25]))
+                  sys.exit(1)
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -434,11 +688,27 @@ jobs:
                   flags=re.M
               )
 
-          # Ensure [lib] crate-type = ["cdylib"] exists
+          # Ensure [lib] crate-type = ["cdylib"] exists and resolve actual Android .so library name
+          actual_lib_name = bin_name
           if not re.search(r'^\s*\[lib\]\s*$', toml, re.M):
               toml = toml.rstrip() + f'\n\n[lib]\nname = "{bin_name}"\ncrate-type = ["cdylib"]\n'
-          elif 'cdylib' not in toml:
-              toml = re.sub(r'(^\s*\[lib\]\s*$)', r'\1\ncrate-type = ["cdylib"]', toml, count=1, flags=re.M)
+          else:
+              lib_sec = re.search(r'^\s*\[lib\]([\s\S]*?)(?=^\s*\[|\Z)', toml, re.M)
+              if lib_sec:
+                  name_m = re.search(r'^\s*name\s*=\s*"([^"]+)"', lib_sec.group(1), re.M)
+                  if name_m:
+                      actual_lib_name = name_m.group(1).replace('-', '_')
+                  else:
+                      pkg_m = re.search(r'^\s*\[package\][\s\S]*?^\s*name\s*=\s*"([^"]+)"', toml, re.M)
+                      if pkg_m:
+                          actual_lib_name = pkg_m.group(1).replace('-', '_')
+              if 'cdylib' not in toml:
+                  toml = re.sub(r'(^\s*\[lib\]\s*$)', r'\1\ncrate-type = ["cdylib"]', toml, count=1, flags=re.M)
+
+          gh_env = os.environ.get('GITHUB_ENV')
+          if gh_env:
+              with open(gh_env, 'a', encoding='utf-8') as ef:
+                  ef.write(f'ANDROID_LIB_NAME={actual_lib_name}\n')
 
           with open('Cargo.toml', 'w', encoding='utf-8') as f:
               f.write(toml)
@@ -534,7 +804,7 @@ jobs:
 
           python3 - << 'PY'
           import os, re
-          bin_name = re.sub(r'[^a-zA-Z0-9_]', '_', os.environ.get('BIN_NAME', 'rust_app'))
+          bin_name = re.sub(r'[^a-zA-Z0-9_]', '_', os.environ.get('ANDROID_LIB_NAME') or os.environ.get('BIN_NAME', 'rust_app'))
           pkg_id = os.environ.get('PKG_ID', 'com.erik.rustapp')
           app_label = os.environ.get('APP_LABEL', 'Rust Mobile App').replace('"', '\\"')
 
@@ -620,7 +890,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          python3 - << 'PY'
+          PY_BIN=$(command -v python3 >/dev/null 2>&1 && python3 --version >/dev/null 2>&1 && echo python3 || echo python)
+          "$PY_BIN" - << 'PY'
           import os, re
           run_id = os.environ.get('GITHUB_RUN_ID', '')
           job_name = os.environ.get('GITHUB_JOB', '')
