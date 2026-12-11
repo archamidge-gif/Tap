@@ -1,3 +1,10 @@
-Run ID: 48446922734
-Job: compile-desktop
-Build failed before compiler output was captured. Check GitHub Actions run logs.
+Run ID: 48743026891
+Job: compile-android-apk
+Unpacked uploaded_project.zip -> located Cargo.toml at: invisible-scribe
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded cargo-ndk v4.1.2
+     Ignored package `cargo-ndk v4.1.2` is already installed, use --force to override
+Traceback (most recent call last):
+  File "<stdin>", line 108, in <module>
+FileNotFoundError: [Errno 2] No such file or directory: 'src/lib.rs'
