@@ -1,10 +1,72 @@
-Run ID: 48743026891
+Run ID: 48743802406
 Job: compile-android-apk
 Unpacked uploaded_project.zip -> located Cargo.toml at: invisible-scribe
     Updating crates.io index
  Downloading crates ...
   Downloaded cargo-ndk v4.1.2
      Ignored package `cargo-ndk v4.1.2` is already installed, use --force to override
-Traceback (most recent call last):
-  File "<stdin>", line 108, in <module>
-FileNotFoundError: [Errno 2] No such file or directory: 'src/lib.rs'
+    Building arm64-v8a (aarch64-linux-android)
+    Updating crates.io index
+     Locking 300 packages to highest Rust 1.100.1 compatible versions
+      Adding eframe v0.31.1 (available: v0.38.0)
+      Adding egui v0.31.1 (available: v0.38.0)
+      Adding toml v0.8.23 (available: v1.2.3+spec-1.1.0)
+ Downloading crates ...
+  Downloaded android_logger v0.15.1
+  Downloaded ahash v0.8.17
+  Downloaded blake3 v1.8.9
+  Downloaded cc v1.14.0
+  Downloaded cpufeatures v0.3.2
+  Downloaded constant_time_eq v0.6.2
+  Downloaded find-msvc-tools v0.1.18
+  Downloaded itoa v1.0.19
+  Downloaded serde_json v1.0.157
+  Downloaded serde_spanned v0.6.9
+  Downloaded toml_datetime v0.6.11
+  Downloaded toml v0.8.23
+  Downloaded toml_edit v0.22.27
+  Downloaded toml_write v0.1.2
+  Downloaded winnow v0.7.15
+  Downloaded zmij v1.0.23
+   Compiling find-msvc-tools v0.1.18
+   Compiling serde_core v1.0.230
+   Compiling ahash v0.8.17
+   Compiling serde v1.0.230
+   Compiling cc v1.14.0
+   Compiling serde_derive v1.0.230
+   Compiling epaint v0.31.1
+   Compiling android-activity v0.6.1
+   Compiling glutin v0.32.3
+   Compiling glutin-winit v0.5.0
+   Compiling constant_time_eq v0.6.2
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.2
+   Compiling egui v0.31.1
+   Compiling zmij v1.0.23
+   Compiling indexmap v2.14.2
+   Compiling winit v0.30.13
+   Compiling toml_datetime v0.6.11
+   Compiling serde_spanned v0.6.9
+   Compiling blake3 v1.8.9
+   Compiling serde_json v1.0.157
+   Compiling toml_write v0.1.2
+   Compiling winnow v0.7.15
+   Compiling egui_glow v0.31.1
+   Compiling egui-winit v0.31.1
+   Compiling toml_edit v0.22.27
+   Compiling arrayvec v0.7.9
+   Compiling itoa v1.0.19
+   Compiling android_logger v0.15.1
+   Compiling eframe v0.31.1
+   Compiling toml v0.8.23
+   Compiling invisible-scribe v0.1.0 (/home/runner/work/Tap/Tap)
+error: expected `,`, found `{`
+   --> src/ui/mod.rs:176:46
+    |
+176 |                     ui.label(format!("{}x — "{}"", hit.count, hit.phrase));
+    |                                              ^ expected `,`
+
+error: could not compile `invisible-scribe` (lib) due to 1 previous error
+note: If the build failed due to a missing target, you can run this command:
+note: 
+note:     rustup target install aarch64-linux-android
